@@ -1,0 +1,223 @@
+variable "aws_region" {
+  description = "Région AWS où déployer l'infrastructure."
+  type        = string
+  default     = "us-east-1"
+}
+
+variable "project_name" {
+  description = "Nom court du projet, utilisé comme préfixe de nommage."
+  type        = string
+  default     = "webapp-ha"
+
+  validation {
+    condition     = can(regex("^[a-z0-9-]{3,20}$", var.project_name))
+    error_message = "project_name doit contenir entre 3 et 20 caractères (minuscules, chiffres, tirets)."
+  }
+}
+
+variable "environment" {
+  description = "Environnement de déploiement."
+  type        = string
+  default     = "dev"
+
+  validation {
+    condition     = contains(["dev", "staging", "prod"], var.environment)
+    error_message = "environment doit être dev, staging ou prod."
+  }
+}
+
+variable "vpc_cidr" {
+  description = "Bloc CIDR du VPC."
+  type        = string
+  default     = "10.0.0.0/16"
+}
+
+variable "az_count" {
+  description = "Nombre de zones de disponibilité utilisées (2 ou 3)."
+  type        = number
+  default     = 2
+
+  validation {
+    condition     = var.az_count >= 2 && var.az_count <= 3
+    error_message = "az_count doit valoir 2 ou 3."
+  }
+}
+
+variable "public_subnet_cidrs" {
+  description = "CIDR des sous-réseaux publics (un par AZ)."
+  type        = list(string)
+  default     = ["10.0.1.0/24", "10.0.2.0/24", "10.0.3.0/24"]
+}
+
+variable "private_subnet_cidrs" {
+  description = "CIDR des sous-réseaux privés (un par AZ)."
+  type        = list(string)
+  default     = ["10.0.11.0/24", "10.0.12.0/24", "10.0.13.0/24"]
+}
+
+variable "single_nat_gateway" {
+  description = "Utiliser un seul NAT Gateway (économie) au lieu d'un par AZ (haute disponibilité)."
+  type        = bool
+  default     = false
+}
+
+variable "enable_bastion" {
+  description = "Créer un bastion EC2 dans un sous-réseau public."
+  type        = bool
+  default     = true
+}
+
+variable "enable_eic_endpoint" {
+  description = "Créer un EC2 Instance Connect Endpoint pour SSH sans clé vers les instances privées."
+  type        = bool
+  default     = false
+}
+
+variable "admin_cidr" {
+  description = "CIDR autorisé à se connecter en SSH au bastion. Vide = SSH désactivé (utiliser SSM)."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.admin_cidr == "" || can(cidrhost(var.admin_cidr, 0))
+    error_message = "admin_cidr doit être un CIDR valide, par exemple 203.0.113.10/32."
+  }
+}
+
+variable "key_name" {
+  description = "Nom d'une paire de clés EC2 existante (optionnel). Vide = accès SSM uniquement."
+  type        = string
+  default     = ""
+}
+
+variable "instance_type" {
+  description = "Type d'instance EC2 pour les serveurs web."
+  type        = string
+  default     = "t3.micro"
+}
+
+variable "asg_min_size" {
+  description = "Taille minimale de l'Auto Scaling Group."
+  type        = number
+  default     = 2
+}
+
+variable "asg_desired_capacity" {
+  description = "Capacité désirée de l'Auto Scaling Group."
+  type        = number
+  default     = 2
+}
+
+variable "asg_max_size" {
+  description = "Taille maximale de l'Auto Scaling Group."
+  type        = number
+  default     = 4
+}
+
+variable "web_port" {
+  description = "Port HTTP exposé par nginx sur les instances et ciblé par l'ALB."
+  type        = number
+  default     = 80
+}
+
+variable "app_container_port" {
+  description = "Port interne écouté par le conteneur applicatif."
+  type        = number
+  default     = 80
+}
+
+variable "app_host_port" {
+  description = "Port loopback de l'hôte sur lequel le conteneur est publié (nginx fait le proxy)."
+  type        = number
+  default     = 8080
+}
+
+variable "app_image" {
+  description = "Image Docker de l'application (ECR ou Docker Hub). Vide = page de démonstration statique."
+  type        = string
+  default     = ""
+}
+
+variable "app_env" {
+  description = "Variables d'environnement non sensibles passées au conteneur."
+  type        = map(string)
+  default     = {}
+}
+
+variable "health_check_path" {
+  description = "Chemin de health check de l'ALB."
+  type        = string
+  default     = "/"
+}
+
+variable "certificate_arn" {
+  description = "ARN du certificat ACM pour activer HTTPS sur l'ALB. Vide = HTTP uniquement."
+  type        = string
+  default     = ""
+}
+
+variable "enable_cloudfront" {
+  description = "Créer une distribution CloudFront devant le bucket S3."
+  type        = bool
+  default     = true
+}
+
+variable "cloudfront_price_class" {
+  description = "Classe de prix CloudFront."
+  type        = string
+  default     = "PriceClass_100"
+}
+
+variable "s3_cors_allowed_origins" {
+  description = "Origines autorisées pour les uploads navigateur vers S3."
+  type        = list(string)
+  default     = ["*"]
+}
+
+variable "s3_force_destroy" {
+  description = "Autoriser la suppression du bucket S3 même s'il contient des objets (pratique pour un lab)."
+  type        = bool
+  default     = true
+}
+
+variable "enable_ecr" {
+  description = "Créer un dépôt ECR pour l'image de l'application."
+  type        = bool
+  default     = true
+}
+
+variable "enable_flow_logs" {
+  description = "Activer les VPC Flow Logs vers CloudWatch."
+  type        = bool
+  default     = false
+}
+
+variable "enable_efs_backup" {
+  description = "Activer les sauvegardes automatiques EFS (AWS Backup)."
+  type        = bool
+  default     = false
+}
+
+variable "enable_deletion_protection" {
+  description = "Protection contre la suppression de l'ALB."
+  type        = bool
+  default     = false
+}
+
+variable "alarm_email" {
+  description = "Adresse e-mail pour les alertes CloudWatch (vide = pas de SNS)."
+  type        = string
+  default     = ""
+}
+
+variable "log_retention_days" {
+  description = "Rétention des logs CloudWatch (jours)."
+  type        = number
+  default     = 14
+}
+
+variable "tags" {
+  description = "Tags supplémentaires à appliquer aux ressources."
+  type        = map(string)
+  default     = {}
+}

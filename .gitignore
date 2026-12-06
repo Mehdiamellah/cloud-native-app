@@ -1,0 +1,23 @@
+# Terraform
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+tfplan
+crash.log
+crash.*.log
+
+# Variables locales (ne pas committer de secrets)
+*.tfvars
+!*.tfvars.example
+
+# Divers
+.DS_Store
+Thumbs.db
+*.pem
+*.key
+*.ed25519
+
+# Clés SSH générées localement par scripts/create-keypair.ps1
+webapp-ha-dev-key
+webapp-ha-dev-key.pub

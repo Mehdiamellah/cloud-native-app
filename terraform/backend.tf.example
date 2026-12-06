@@ -1,0 +1,18 @@
+# -----------------------------------------------------------------------------
+# Backend distant S3 - exemple
+# 1. Copier ce fichier vers backend.tf
+# 2. Créer le bucket et adapter les valeurs
+# 3. terraform init -migrate-state
+#
+# Terraform >= 1.11 : verrouillage natif S3 via use_lockfile.
+# Pour les versions plus anciennes, utiliser dynamodb_table.
+# -----------------------------------------------------------------------------
+terraform {
+  backend "s3" {
+    bucket       = "mon-bucket-tfstate"
+    key          = "webapp-ha/terraform.tfstate"
+    region       = "us-east-1"
+    encrypt      = true
+    use_lockfile = true
+  }
+}
