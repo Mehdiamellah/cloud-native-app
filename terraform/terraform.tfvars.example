@@ -1,0 +1,61 @@
+# -----------------------------------------------------------------------------
+# Exemple de configuration - copier vers terraform.tfvars puis adapter
+# -----------------------------------------------------------------------------
+aws_region  = "us-east-1"
+project_name = "webapp-ha"
+environment  = "dev"
+
+# Réseau
+vpc_cidr             = "10.0.0.0/16"
+az_count             = 2
+public_subnet_cidrs  = ["10.0.1.0/24", "10.0.2.0/24"]
+private_subnet_cidrs = ["10.0.11.0/24", "10.0.12.0/24"]
+
+# Haute disponibilité : un NAT Gateway par AZ (false) ou un seul (true, moins cher)
+single_nat_gateway = false
+
+# Calcul
+instance_type        = "t3.micro"
+asg_min_size         = 2
+asg_desired_capacity = 2
+asg_max_size         = 4
+
+# Accès
+enable_bastion      = true
+enable_eic_endpoint = false # true = SSH sans clé via EC2 Instance Connect Endpoint
+admin_cidr          = ""    # ex: "203.0.113.10/32" pour autoriser le SSH ; vide = SSM uniquement
+key_name            = ""    # ex: "webapp-ha-dev-key" (voir scripts/create-keypair.ps1)
+
+# Application conteneurisée (laisser vide pour la page de démonstration)
+app_image          = ""
+app_container_port = 80
+app_host_port      = 8080
+app_env            = {}
+
+# Exemple d'image ECR :
+# app_image = "123456789012.dkr.ecr.us-east-1.amazonaws.com/webapp-ha-dev/app:latest"
+
+# HTTPS (optionnel) : certificat ACM validé dans la même région que l'ALB
+# certificate_arn = "arn:aws:acm:us-east-1:123456789012:certificate/xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
+
+# Stockage / CDN
+enable_cloudfront         = true
+cloudfront_price_class    = "PriceClass_100"
+s3_cors_allowed_origins   = ["*"]
+s3_force_destroy          = true
+enable_efs_backup         = false
+
+# Observabilité
+alarm_email       = "" # ex: "etudiant@example.com"
+enable_flow_logs  = false
+log_retention_days = 14
+
+# ECR
+enable_ecr = true
+
+# Protection contre la suppression (à activer en prod)
+enable_deletion_protection = false
+
+tags = {
+  Owner = "etudiant"
+}
