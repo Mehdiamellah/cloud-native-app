@@ -193,7 +193,6 @@ cd C:\Users\thund\Desktop\projet-cloud
 | `enable_cloudfront` | `true` | Activer CloudFront + OAC |
 | `enable_ecr` | `true` | Créer le dépôt ECR |
 | `alarm_email` | `""` | E-mail pour les alertes SNS |
-| `enable_flow_logs` | `false` | Activer les VPC Flow Logs |
 | `enable_deletion_protection` | `false` | Protection de l'ALB |
 
 Le détail complet est dans `terraform/variables.tf` et `terraform/terraform.tfvars.example`.
@@ -284,7 +283,12 @@ Détails : `app/README.md` et `docs/DEPLOIEMENT.md`.
 - [`docs/SOUTENANCE.md`](docs/SOUTENANCE.md) — scénario de démonstration et Q/R
 - [`docs/COUTS.md`](docs/COUTS.md) — estimation et optimisation des coûts
 - [`docs/RAPPORT.md`](docs/RAPPORT.md) — squelette de rapport à compléter
+- [`docs/NOTES-EXPLICATION.md`](docs/NOTES-EXPLICATION.md) — notes de compréhension, fichier par fichier
+- [`docs/NOTES-EXPLICATION.pdf`](docs/NOTES-EXPLICATION.pdf) — **la même chose en PDF, prête à partager**
 - [`app/README.md`](app/README.md) — intégration de l'application conteneurisée
+
+> **Régénérer le PDF** après une modification des notes :
+> `python docs/build_pdf.py` (nécessite `markdown`, `pymupdf` et Chrome).
 
 ---
 
