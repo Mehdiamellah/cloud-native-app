@@ -46,9 +46,7 @@ s3_force_destroy          = true
 enable_efs_backup         = false
 
 # Observabilité
-alarm_email       = "" # ex: "etudiant@example.com"
-enable_flow_logs  = false
-log_retention_days = 14
+alarm_email = "" # ex: "etudiant@example.com"
 
 # ECR
 enable_ecr = true

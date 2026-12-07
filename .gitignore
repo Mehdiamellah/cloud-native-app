@@ -14,6 +14,10 @@ crash.*.log
 # Divers
 .DS_Store
 Thumbs.db
+
+# Python (génération du PDF)
+__pycache__/
+*.pyc
 *.pem
 *.key
 *.ed25519

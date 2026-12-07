@@ -19,7 +19,8 @@
 | EFS (standard) | ~1 Go | ~0,30 $/Go-mois | ~1 $ |
 | S3 (standard) | ~1 Go | ~0,023 $/Go-mois | ~1 $ |
 | CloudFront | < 1 To | free tier / ~0,085 $/Go | ~0–2 $ |
-| CloudWatch (métriques, alarmes) | — | — | ~3–5 $ |
+| CloudWatch (4 alarmes + 1 dashboard) | — | — | **~0 $** (offre gratuite) |
+| Métriques custom de l'agent (mémoire, disque) | ~6–12 | 0,30 $/métrique-mois au-delà de 10 | **0–0,60 $** |
 | ECR | < 1 Go | ~0,10 $/Go-mois | ~1 $ |
 | SNS | e-mails | quasi gratuit | ~0 $ |
 | **Total estimé** | | | **~120–135 $/mois** |
@@ -35,7 +36,7 @@
 | ALB | ~20–25 $ |
 | NAT Gateway × 1 | ~33 $ |
 | EFS + S3 + CloudFront | ~3 $ |
-| CloudWatch | ~3 $ |
+| CloudWatch | **~0 $** |
 | **Total estimé** | **~70–75 $/mois** |
 
 > Le NAT Gateway et l'ALB constituent l'essentiel du coût fixe.
@@ -51,8 +52,10 @@ Le compte AWS peut couvrir une partie des coûts :
 - **EBS** : 30 Go gp2/gp3.
 - **S3** : 5 Go de stockage standard.
 - **CloudFront** : 1 To de transfert sortant + 10 M requêtes/mois.
-- **CloudWatch** : 10 alarmes, métriques de base.
+- **CloudWatch** : 10 alarmes, 10 métriques custom, 3 dashboards, métriques `AWS/*` gratuites.
 - **ECR** : 500 Mo de stockage privé.
+
+> **Ce qui n'est pas gratuit :** les **métriques custom** au-delà de 10 (`0,30 $/métrique-mois`) et l'**ingestion de logs** (`0,50 $/Go`). C'est pour cette raison que le projet **n'utilise pas** de VPC Flow Logs.
 
 Attention : le **NAT Gateway**, l'**ALB** et les **EIP** ne sont pas couverts par le Free Tier.
 

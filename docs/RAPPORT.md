@@ -141,7 +141,7 @@ Décrire `efs.tf` et `s3-cloudfront.tf` : EFS access point, bucket privé, OAC, 
 
 ### 5.5 Observabilité
 
-Décrire `monitoring.tf` : alarmes, dashboard, SNS, Flow Logs.
+Décrire `monitoring.tf` : 4 alarmes, dashboard, SNS. Justifier l'absence de Flow Logs (coût au Go ingéré).
 
 ---
 

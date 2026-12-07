@@ -186,12 +186,6 @@ variable "enable_ecr" {
   default     = true
 }
 
-variable "enable_flow_logs" {
-  description = "Activer les VPC Flow Logs vers CloudWatch."
-  type        = bool
-  default     = false
-}
-
 variable "enable_efs_backup" {
   description = "Activer les sauvegardes automatiques EFS (AWS Backup)."
   type        = bool
@@ -208,12 +202,6 @@ variable "alarm_email" {
   description = "Adresse e-mail pour les alertes CloudWatch (vide = pas de SNS)."
   type        = string
   default     = ""
-}
-
-variable "log_retention_days" {
-  description = "Rétention des logs CloudWatch (jours)."
-  type        = number
-  default     = 14
 }
 
 variable "tags" {

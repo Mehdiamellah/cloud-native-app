@@ -88,7 +88,7 @@ ce qui réduit les coûts et améliore la sécurité.
 - `aws_nat_gateway` + `aws_eip` : un par AZ par défaut (haute disponibilité).
 - Tables de routage publiques et privées, une table privée par AZ.
 - `aws_vpc_endpoint` de type Gateway pour S3.
-- VPC Flow Logs optionnels vers CloudWatch (`enable_flow_logs = true`).
+- **Pas de VPC Flow Logs** : coût au Go ingéré, sans alarme associée. Choix assumé et documenté.
 
 ### 4.2 Sécurité réseau
 
@@ -179,7 +179,7 @@ Aucune règle entrante large n'est appliquée aux instances applicatives. Elles 
   - `CPUUtilization` ASG > 80 %.
 - Notifications SNS par e-mail si `alarm_email` est renseigné.
 - Dashboard CloudWatch : ALB, cibles saines, CPU ASG, EFS.
-- VPC Flow Logs optionnels.
+- **Pas de VPC Flow Logs** : facturés au Go ingéré, sans alarme associée.
 
 ---
 
