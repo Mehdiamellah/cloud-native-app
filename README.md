@@ -285,10 +285,14 @@ Détails : `app/README.md` et `docs/DEPLOIEMENT.md`.
 - [`docs/RAPPORT.md`](docs/RAPPORT.md) — squelette de rapport à compléter
 - [`docs/NOTES-EXPLICATION.md`](docs/NOTES-EXPLICATION.md) — notes de compréhension, fichier par fichier
 - [`docs/NOTES-EXPLICATION.pdf`](docs/NOTES-EXPLICATION.pdf) — **la même chose en PDF, prête à partager**
+- [`docs/SCHEMA-ARCHITECTURE.png`](docs/SCHEMA-ARCHITECTURE.png) — schéma complet : cycle d'une requête + plan de contrôle Terraform
 - [`app/README.md`](app/README.md) — intégration de l'application conteneurisée
 
 > **Régénérer le PDF** après une modification des notes :
 > `python docs/build_pdf.py` (nécessite `markdown`, `pymupdf` et Chrome).
+>
+> **Régénérer le schéma** : `python docs/build_schema.py` (produit le `.svg` puis le `.png`).
+> Pour l'insérer dans un rapport Markdown : `![Architecture](SCHEMA-ARCHITECTURE.png)`.
 
 ---
 
