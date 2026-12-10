@@ -602,3 +602,174 @@ terraform state rm <resource>
 
 Ou, plus sûr, corriger la cause puis relancer `terraform apply`.
 Éviter `terraform destroy` partiel sans comprendre l'état.
+
+---
+
+## 14. Retour d'expérience — premier déploiement réel
+
+> Déploiement effectué le 9 décembre 2026, compte AWS vierge (0 VPC, 0 instance),
+> profil `default`, région `us-east-1`.
+
+### 14.1 Ce que l'`apply` a produit
+
+```
+Apply complete! Resources: 70 added, 0 changed, 0 destroyed.
+```
+
+`terraform state list` renvoie **78 entrées** et non 70 : le state enregistre aussi
+les **8 data sources** lues pendant le plan (`aws_ami.ubuntu`,
+`aws_availability_zones.available`, `aws_caller_identity.current`, `aws_region.current`,
+`aws_cloudfront_cache_policy.optimized`, deux `aws_iam_policy_document`, et
+`aws_iam_policy_document.bastion_assume_role[0]`). Une data source est une
+**lecture** d'un objet qui existait déjà ; elle n'a pas d'identifiant à détruire,
+mais Terraform la mémorise pour savoir ce qu'il a consulté.
+
+Sorties réellement obtenues (identifiant de compte masqué) :
+
+| Sortie | Valeur |
+|---|---|
+| `app_url` / `alb_dns_name` | `http://webapp-ha-dev-alb-611023174.us-east-1.elb.amazonaws.com` |
+| `cloudfront_domain_name` | `d1lfd0i9p9ypki.cloudfront.net` |
+| `s3_bucket_name` | `webapp-ha-dev-assets-bcc587d8` |
+| `efs_file_system_id` | `fs-0a25928fce3512d75` |
+| `efs_access_point_id` | `fsap-0c7b5905f30baaac5` |
+| `bastion_instance_id` | `i-0aadc7923b12b788b` |
+| `launch_template_id` | `lt-09215b79168a53b18` |
+| `ecr_repository_url` | `<compte>.dkr.ecr.us-east-1.amazonaws.com/webapp-ha-dev/app` |
+| `alerts_topic_arn` | `""` (aucun e-mail fourni → pas de topic SNS) |
+| `eic_endpoint_id` | `""` (`enable_eic_endpoint = false`) |
+
+Côté load balancer, les **2 cibles étaient `healthy`** :
+
+```
+i-0d3a7fce1164a47b9   port 80   healthy
+i-066deaf8e173ccf9b   port 80   healthy
+```
+
+### 14.2 L'anomalie : « tout est vert, mais l'application n'est pas là »
+
+`curl http://<alb>/` répondait **HTTP 200**, mais servait la page d'accueil
+**par défaut de nginx** (« Welcome to nginx! »), et `curl http://<alb>/health`
+répondait **HTTP 404**.
+
+Autrement dit : l'infrastructure était intégralement créée, l'ALB distribuait
+correctement le trafic sur les deux zones de disponibilité… et pourtant
+**aucune des deux instances n'exécutait le `user_data`**.
+
+**Pourquoi l'ALB ne l'a pas vu** : `health_check_path` vaut `"/"` par défaut
+(`variables.tf`) et le `matcher` accepte `200-399`. La page par défaut de nginx
+répond `200` sur `/`. Le health check validait donc une machine qui n'avait pas
+l'application — un **faux positif** classique.
+
+> **Leçon à retenir pour la soutenance** : un health check qui tape `/` ne prouve
+> rien. Il faut une sonde dédiée (`/health`), servie par l'application et non par
+> le serveur web par défaut. C'est le seul moyen de distinguer « la machine est
+> vivante » de « l'application est prête ».
+
+### 14.3 La cause racine, dans `/var/log/user-data.log`
+
+```
++ command -v amazon-ssm-agent
++ curl -fsSL https://s3.amazonaws.com/ec2-downloads-windows/SSMAgent/latest/debian_amd64/amazon-ssm-agent.deb -o /tmp/amazon-ssm-agent.deb
++ dpkg -i /tmp/amazon-ssm-agent.deb
+amazon-ssm-agent  3.3.4793.0  13349  latest/stable  aws-snap-publisher  classic
+-> Amazon-ssm-agent is installed in this instance by snap, please use snap to update or uninstall.
+dpkg: error processing archive /tmp/amazon-ssm-agent.deb (--install):
+ new amazon-ssm-agent package pre-installation script subprocess returned error exit status 1
+Failed to enable unit: Unit file amazon-ssm-agent.service does not exist.
+```
+
+Trois faits s'enchaînent :
+
+1. **Sur Ubuntu 24.04, l'agent SSM est fourni en `snap`.** Le paquet `.deb`
+   refuse donc de s'installer : son script de pré-installation détecte le snap
+   et sort en erreur.
+2. `command -v amazon-ssm-agent` avait renvoyé **faux** : la commande n'est pas
+   dans le `PATH` à ce moment-là, donc le script a bien tenté l'installation
+   `.deb` — qui a échoué.
+3. `set -euxo pipefail` (ligne 2) **arrête le script à la première erreur non
+   gérée**. La ligne suivante, `systemctl enable --now amazon-ssm-agent`, échoue
+   aussi car l'unité systemd n'existe pas.
+
+Résultat : le script meurt **ligne 35**, soit **avant** le montage EFS, Docker,
+l'agent CloudWatch et — surtout — la configuration nginx (lignes 117 à 234).
+D'où :
+
+- `/etc/nginx/conf.d/` **vide** → pas de `app.conf`, pas de route `/health` ;
+- `/etc/nginx/sites-enabled/default` **toujours présent** → c'est lui qui répond.
+
+C'est aussi pour cela que la session SSM a pu être utilisée pour le diagnostic :
+l'agent, lui, tournait — mais via le **snap** préinstallé par Canonical, pas via
+le `.deb` du script.
+
+### 14.4 Correctif
+
+Le principe : **ne jamais laisser une étape optionnelle (agent de supervision,
+CLI, outil de confort) faire échouer le script**, et **configurer l'application
+d'abord**.
+
+```bash
+# Agent SSM : présent en snap sur Ubuntu 24.04, sinon .deb
+if snap list amazon-ssm-agent >/dev/null 2>&1; then
+  snap start amazon-ssm-agent || true
+elif ! command -v amazon-ssm-agent >/dev/null 2>&1; then
+  curl -fsSL "https://s3.amazonaws.com/ec2-downloads-windows/SSMAgent/latest/debian_amd64/amazon-ssm-agent.deb" \
+    -o /tmp/amazon-ssm-agent.deb
+  dpkg -i /tmp/amazon-ssm-agent.deb || true
+fi
+systemctl enable --now amazon-ssm-agent 2>/dev/null || true
+```
+
+Et, dans `variables.tf`, une sonde qui veut dire quelque chose :
+
+```hcl
+variable "health_check_path" {
+  default = "/health"   # au lieu de "/"
+}
+```
+
+Le même correctif s'applique au `user_data` du bastion (`bastion.tf`), qui
+contient le même triplet `.deb` / `systemctl enable`.
+
+### 14.5 Vérification après correctif
+
+Sur une instance (via SSM) :
+
+```bash
+sudo tail -n 40 /var/log/user-data.log      # doit finir par « Bootstrap terminé »
+sudo ls /etc/nginx/conf.d/                  # doit contenir app.conf
+sudo ls /etc/nginx/sites-enabled/           # doit être vide
+curl -s -o /dev/null -w '%{http_code}\n' http://localhost/health   # 200
+```
+
+Depuis le poste :
+
+```powershell
+curl.exe -s $(terraform output -raw app_url)/health          # healthy
+curl.exe -s $(terraform output -raw app_url) | Select-String 'HAUTE DISPONIBILIT'
+```
+
+Et le test de répartition : deux appels successifs doivent renvoyer **deux ID
+d'instance différents** (la page de démonstration les affiche).
+
+### 14.6 Destruction
+
+Une fois les preuves relevées :
+
+```powershell
+cd terraform
+terraform destroy -auto-approve
+```
+
+À surveiller :
+
+- **ECR** : une image poussée empêche la suppression du dépôt
+  (`RepositoryNotEmptyException`) → `aws ecr delete-repository --force`
+  ou `force_delete = true` dans `ecr.tf` ;
+- **CloudFront** : la distribution met **10 à 15 minutes** à disparaître, c'est
+  l'étape la plus lente — ne pas interrompre ;
+- **S3** : le bucket contient un objet par défaut (`force_destroy = true` est
+  nécessaire s'il y a des objets) ;
+- **NAT gateway + EIP** : ce sont les seules ressources qui facturent à l'heure
+  (~65 $/mois pour deux NAT) ; après destruction, vérifier qu'il ne reste
+  aucune adresse IP élastique non associée.
