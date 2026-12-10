@@ -11,6 +11,10 @@ crash.*.log
 *.tfvars
 !*.tfvars.example
 
+# Journaux de commandes (apply/destroy) — volumineux et propres à une exécution
+terraform/*.log
+*.log
+
 # Divers
 .DS_Store
 Thumbs.db
