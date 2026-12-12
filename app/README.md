@@ -11,8 +11,8 @@ Votre conteneur doit :
 
 | Contrainte | Valeur |
 |---|---|
-| Écouter sur | `0.0.0.0:<app_container_port>` (80 par défaut) |
-| Exposer un health check | `GET /` → 2xx/3xx (ou adapter `health_check_path`) |
+| Écouter sur | frontend `0.0.0.0:80`, backend `0.0.0.0:3000` |
+| Exposer un health check | `GET /health` → `200` (ou adapter `health_check_path`) |
 | Écrire les fichiers persistants | `/data` (monté sur EFS) |
 | Ne pas stocker d'état local | Le disque de l'instance est éphémère |
 | Être sans état | Plusieurs réplicas tournent en parallèle |
@@ -44,14 +44,19 @@ la joindre depuis l'hôte.
 
 ```powershell
 cd C:\Users\thund\Desktop\projet-cloud\terraform
-$repo = terraform output -raw ecr_repository_url
-$registry = $repo.Split('/')[0]
+$repos    = terraform output -json ecr_repository_urls | ConvertFrom-Json
+$registry = ($repos.frontend -split '/')[0]
 
 aws ecr get-login-password --region us-east-1 |
   docker login --username AWS --password-stdin $registry
 
-docker build -t "${repo}:latest" ..\app
-docker push "${repo}:latest"
+$sha = (git rev-parse --short HEAD)
+
+docker build -t "$($repos.frontend):sha-$sha" ..\app\frontend
+docker push "$($repos.frontend):sha-$sha"
+
+docker build -t "$($repos.backend):sha-$sha" ..\app\backend
+docker push "$($repos.backend):sha-$sha"
 ```
 
 ---
@@ -61,14 +66,15 @@ docker push "${repo}:latest"
 Dans `terraform/terraform.tfvars` :
 
 ```hcl
-app_image          = "<ecr_repository_url>:latest"
-app_container_port = 80
-app_host_port      = 8080
-app_env = {
+frontend_image     = "<ecr>/<prefix>/frontend:sha-abc1234"
+backend_image      = "<ecr>/<prefix>/backend:sha-abc1234"
+frontend_host_port = 8080
+backend_env = {
   NODE_ENV = "production"
-  APP_URL  = "https://mon-domaine.example"
 }
 ```
+
+> Le backend reçoit `-e` par `backend_env`. Aucun secret ici : voir §5.
 
 Puis :
 
@@ -83,7 +89,7 @@ L'ASG effectue un **rolling update** via `instance_refresh`.
 
 ## 5. Variables d'environnement et secrets
 
-- `app_env` est injecté dans `docker run` via des arguments `-e`.
+- `backend_env` est injecté dans le `docker run` du backend via des arguments `-e`.
 - Ces valeurs apparaissent dans le **user_data** et donc dans les métadonnées de l'instance.
 - **Ne jamais y mettre de mot de passe, token ou clé.**
 - Pour les secrets, utiliser :

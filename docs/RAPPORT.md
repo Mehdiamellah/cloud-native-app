@@ -114,7 +114,7 @@ Commandes `terraform init`, `validate`, `plan`, `apply`.
 
 ### 4.4 Personnalisation
 
-- `app_image` pour l'application conteneurisée.
+- `frontend_image` / `backend_image` pour l'application conteneurisée.
 - `certificate_arn` pour HTTPS.
 - `alarm_email` pour les alertes.
 - `admin_cidr` pour SSH.

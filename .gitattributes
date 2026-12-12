@@ -1,0 +1,6 @@
+* text=auto
+
+# user_data est exécuté par bash sur Linux : des fins de ligne CRLF
+# rendraient le script inexécutable (#! /bin/bash\r).
+*.sh      text eol=lf
+*.tpl     text eol=lf

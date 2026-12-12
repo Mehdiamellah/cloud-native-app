@@ -120,34 +120,34 @@ variable "web_port" {
   default     = 80
 }
 
-variable "app_container_port" {
-  description = "Port interne écouté par le conteneur applicatif."
-  type        = number
-  default     = 80
-}
-
-variable "app_host_port" {
-  description = "Port loopback de l'hôte sur lequel le conteneur est publié (nginx fait le proxy)."
+variable "frontend_host_port" {
+  description = "Port loopback de l'hôte sur lequel le conteneur frontend est publié (nginx de l'hôte fait le proxy)."
   type        = number
   default     = 8080
 }
 
-variable "app_image" {
-  description = "Image Docker de l'application (ECR ou Docker Hub). Vide = page de démonstration statique."
+variable "frontend_image" {
+  description = "Image Docker du frontend, qui écoute sur le port 80. Vide = page de démonstration statique, sans conteneur."
   type        = string
   default     = ""
 }
 
-variable "app_env" {
-  description = "Variables d'environnement non sensibles passées au conteneur."
+variable "backend_image" {
+  description = "Image Docker du backend, qui écoute sur le port 3000. Vide = aucun conteneur backend démarré."
+  type        = string
+  default     = ""
+}
+
+variable "backend_env" {
+  description = "Variables d'environnement du conteneur backend. Jamais de secret ici : elles sont visibles dans le user_data."
   type        = map(string)
   default     = {}
 }
 
 variable "health_check_path" {
-  description = "Chemin de health check de l'ALB."
+  description = "Chemin de health check de l'ALB. Doit prouver l'application, pas seulement le serveur web."
   type        = string
-  default     = "/"
+  default     = "/health"
 }
 
 variable "certificate_arn" {

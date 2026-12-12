@@ -183,9 +183,10 @@ cd C:\Users\thund\Desktop\projet-cloud
 | `single_nat_gateway` | `false` | `true` = 1 NAT (économie), `false` = 1 NAT/AZ (HA) |
 | `instance_type` | `t3.micro` | Type des instances web |
 | `asg_min_size` / `asg_desired_capacity` / `asg_max_size` | `2` / `2` / `4` | Dimensionnement de l'ASG |
-| `app_image` | `""` | Image Docker ; vide = page de démonstration |
-| `app_container_port` | `80` | Port interne du conteneur |
-| `app_host_port` | `8080` | Port loopback publié sur l'hôte |
+| `frontend_image` | `""` | Image Docker du frontend (port 80) ; vide = page de démonstration |
+| `backend_image` | `""` | Image Docker du backend (port 3000) ; vide = pas de backend |
+| `frontend_host_port` | `8080` | Port loopback publié sur l'hôte |
+| `health_check_path` | `/health` | Chemin testé par l'ALB (doit prouver l'app) |
 | `enable_bastion` | `true` | Créer le bastion public |
 | `enable_eic_endpoint` | `false` | SSH sans clé via EC2 Instance Connect Endpoint |
 | `admin_cidr` | `""` | CIDR SSH autorisé ; vide = SSM uniquement |
@@ -214,7 +215,7 @@ Après `terraform apply` :
 | `bastion_instance_id` | ID du bastion |
 | `eic_endpoint_id` | ID de l'EC2 Instance Connect Endpoint (si activé) |
 | `ssm_start_session_command` | Commande SSM prête à copier |
-| `ecr_repository_url` | Dépôt ECR pour pousser l'image |
+| `ecr_repository_urls` | Dépôts ECR `frontend` et `backend` |
 | `cloudwatch_dashboard_url` | Dashboard CloudWatch |
 
 ---
@@ -250,11 +251,11 @@ puis vérifier sa présence depuis l'autre instance. Voir `docs/DEPLOIEMENT.md`.
 
 Le projet est prêt pour une application Docker :
 
-1. Construire l'image et la pousser vers ECR (ou Docker Hub).
-2. Renseigner `app_image` dans `terraform.tfvars`.
-3. Adapter `app_container_port` si l'application n'écoute pas sur `80`.
-4. `terraform apply` : le Launch Template est mis à jour, l'ASG fait un rolling update.
-5. L'application doit écouter sur `0.0.0.0:<port>` et exposer un endpoint de santé sur `/`.
+1. Construire les images `frontend` et `backend`, les pousser vers ECR avec un tag `sha-<commit>`.
+2. Renseigner `frontend_image` et `backend_image` dans `terraform.tfvars`.
+3. `terraform apply` : le Launch Template est mis à jour, l'ASG fait un rolling update.
+4. Le frontend écoute sur `80`, le backend sur `3000` (réseau Docker `app-net`, alias `backend`).
+5. `GET /health` doit répondre `200` : c'est ce que l'ALB teste.
 
 Détails : `app/README.md` et `docs/DEPLOIEMENT.md`.
 

@@ -221,9 +221,9 @@ n'est pas une architecture HA valide.
 
 ### Comment déployer une nouvelle version de l'application ?
 
-1. Construire et pousser l'image vers ECR.
-2. Mettre à jour `app_image` (ou le tag).
-3. `terraform apply` : le Launch Template est mis à jour.
+1. Construire et pousser les images `frontend` et `backend` vers ECR, avec un tag = SHA du commit.
+2. Mettre à jour `frontend_image` et `backend_image` (le tag, jamais `latest`).
+3. `terraform apply` : le Launch Template est mis à jour (`latest_version`).
 4. L'ASG applique `instance_refresh` en rolling update, sans coupure.
 
 ### Quel est le coût ?

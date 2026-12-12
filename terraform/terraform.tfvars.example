@@ -26,14 +26,22 @@ enable_eic_endpoint = false # true = SSH sans clé via EC2 Instance Connect Endp
 admin_cidr          = ""    # ex: "203.0.113.10/32" pour autoriser le SSH ; vide = SSM uniquement
 key_name            = ""    # ex: "webapp-ha-dev-key" (voir scripts/create-keypair.ps1)
 
-# Application conteneurisée (laisser vide pour la page de démonstration)
-app_image          = ""
-app_container_port = 80
-app_host_port      = 8080
-app_env            = {}
+# Application conteneurisée
+# Laisser les deux images vides => page de démonstration statique, sans conteneur.
+frontend_image     = ""
+backend_image      = ""
+frontend_host_port = 8080
+backend_env        = {}
 
-# Exemple d'image ECR :
-# app_image = "123456789012.dkr.ecr.us-east-1.amazonaws.com/webapp-ha-dev/app:latest"
+# Exemple avec les deux images ECR (tag = SHA du commit, jamais :latest) :
+# frontend_image = "123456789012.dkr.ecr.us-east-1.amazonaws.com/webapp-ha-dev/frontend:sha-abc1234"
+# backend_image  = "123456789012.dkr.ecr.us-east-1.amazonaws.com/webapp-ha-dev/backend:sha-abc1234"
+#
+# backend_env ne doit contenir AUCUN secret (visible dans le user_data) :
+# backend_env = { NODE_ENV = "production" }
+
+# Health check de l'ALB : doit être servi par l'application, pas par nginx.
+health_check_path = "/health"
 
 # HTTPS (optionnel) : certificat ACM validé dans la même région que l'ALB
 # certificate_arn = "arn:aws:acm:us-east-1:123456789012:certificate/xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"

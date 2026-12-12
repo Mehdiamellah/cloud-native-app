@@ -120,10 +120,11 @@ Aucune règle entrante large n'est appliquée aux instances applicatives. Elles 
   1. installe nginx, EFS utils, CloudWatch Agent, Docker ;
   2. monte EFS via un point d'accès sur `/mnt/efs` (avec retry) ;
   3. démarre Docker et le CloudWatch Agent ;
-  4. si `app_image` est fourni : `docker pull` + `docker run` sur `127.0.0.1:8080` ;
+  4. si `frontend_image` est fourni : réseau Docker `app-net`, puis `docker run` du
+     backend (alias réseau `backend`), puis du frontend sur `127.0.0.1:8080` ;
      sinon : page de démonstration statique ;
   5. configure nginx en reverse proxy (ou serveur statique) ;
-  6. expose `/health`.
+  6. vérifie que `GET /health` répond 200, sinon l'instance est déclarée en échec.
 
 - **Auto Scaling Group** :
   - min 2 / desired 2 / max 4 par défaut ;

@@ -70,7 +70,8 @@ enable_bastion = true
 admin_cidr     = ""   # laisser vide = SSM uniquement
 key_name       = ""
 
-app_image = ""        # page de démonstration
+frontend_image = ""   # page de démonstration (aucun conteneur)
+backend_image  = ""   # aucun backend tant qu'il n'y a pas de base de données
 
 enable_cloudfront = true
 enable_ecr        = true
@@ -288,34 +289,40 @@ Le bucket reste privé : un accès direct à l'URL S3 doit renvoyer `403`.
 Avec ECR :
 
 ```powershell
-$repo = terraform output -raw ecr_repository_url
-$region = terraform output -raw aws_region 2>$null
-if (-not $region) { $region = "us-east-1" }
+$repos = terraform output -json ecr_repository_urls | ConvertFrom-Json
+$frontend = $repos.frontend
+$backend  = $repos.backend
+$registry = ($frontend -split '/')[0]
 
-aws ecr get-login-password --region $region |
-  docker login --username AWS --password-stdin ($repo.Split('/')[0])
+aws ecr get-login-password --region us-east-1 |
+  docker login --username AWS --password-stdin $registry
 
-docker build -t "${repo}:latest" .\app
-docker push "${repo}:latest"
+$sha = (git rev-parse --short HEAD)
+docker build -t "${frontend}:sha-$sha" .\app\frontend
+docker push "${frontend}:sha-$sha"
+docker build -t "${backend}:sha-$sha" .\app\backend
+docker push "${backend}:sha-$sha"
 ```
 
-> Le dépôt ECR est créé par Terraform (`enable_ecr = true`).
-> Le nom de l'image doit correspondre à `app_image`.
+> Deux dépôts ECR sont créés par Terraform (`enable_ecr = true`) : `frontend` et `backend`.
+> Le tag est le SHA du commit, jamais `latest` : un tag immuable permet de savoir
+> exactement ce qui tourne, et de revenir en arrière.
 
 ### 8.2 Configurer Terraform
 
 Dans `terraform.tfvars` :
 
 ```hcl
-app_image          = "185926004446.dkr.ecr.us-east-1.amazonaws.com/webapp-ha-dev/app:latest"
-app_container_port = 80
-app_host_port      = 8080
-app_env = {
+frontend_image     = "185926004446.dkr.ecr.us-east-1.amazonaws.com/webapp-ha-dev/frontend:sha-abc1234"
+backend_image      = "185926004446.dkr.ecr.us-east-1.amazonaws.com/webapp-ha-dev/backend:sha-abc1234"
+frontend_host_port = 8080
+backend_env = {
   NODE_ENV = "production"
 }
+health_check_path = "/health"
 ```
 
-> Ne mettez **jamais** de secrets dans `app_env` : ils seraient visibles dans le user_data.
+> Ne mettez **jamais** de secrets dans `backend_env` : ils seraient visibles dans le user_data.
 > Utilisez SSM Parameter Store ou Secrets Manager.
 
 ### 8.3 Appliquer et vérifier le rolling update
@@ -337,8 +344,11 @@ aws autoscaling describe-scaling-activities `
 
 ### 8.4 Contraintes de l'application
 
-- Écouter sur `0.0.0.0:<app_container_port>`.
-- Exposer un endpoint de santé sur `/` (ou adapter `health_check_path`).
+- Écouter sur `0.0.0.0` (frontend : 80, backend : 3000).
+- Le backend est joignable uniquement depuis le réseau Docker `app-net`, sous le nom `backend`.
+- Répondre 200 sur `GET /health` (le frontend doit au minimum servir sa page ;
+  quand une base existera, pointer `health_check_path` sur `/api/health`).
+- Écrire les fichiers persistants dans `/data` (monté sur EFS) ou dans S3.
 - Écrire les fichiers persistants dans `/data` (monté sur EFS) ou dans S3.
 - Ne pas stocker d'état local sur le disque de l'instance : il est éphémère.
 - Si l'application a besoin d'une base : utiliser une instance dédiée, RDS, ou un service externe.
@@ -573,7 +583,9 @@ Ou :
 | `BucketAlreadyExists` | nom global déjà pris | Le suffixe aléatoire doit l'éviter ; relancer `terraform apply` |
 | CloudFront très lent à créer | comportement normal | Attendre 10–15 min |
 | `SSM start-session` échoue | agent/role/réseau | Vérifier le rôle IAM, le NAT, l'agent SSM |
-| `docker pull` échoue | image/ECR login | Vérifier `app_image`, les droits ECR, la région |
+| `docker pull` échoue | image/ECR login | Vérifier `frontend_image` / `backend_image`, les droits ECR, la région, le NAT |
+| frontend `[emerg] host not found in upstream "backend"` | backend absent du réseau Docker | Démarrer `backend` (alias `backend`) **avant** `frontend` |
+| backend en `Restarting` | `DATABASE_URL` absente | Prisma refuse de démarrer sans base : fournir une base, ou ne pas déployer le backend |
 
 ### Commandes de diagnostic utiles
 
@@ -635,7 +647,7 @@ Sorties réellement obtenues (identifiant de compte masqué) :
 | `efs_access_point_id` | `fsap-0c7b5905f30baaac5` |
 | `bastion_instance_id` | `i-0aadc7923b12b788b` |
 | `launch_template_id` | `lt-09215b79168a53b18` |
-| `ecr_repository_url` | `<compte>.dkr.ecr.us-east-1.amazonaws.com/webapp-ha-dev/app` |
+| `ecr_repository_urls` | `frontend` et `backend` : `<compte>.dkr.ecr.us-east-1.amazonaws.com/webapp-ha-dev/<nom>` |
 | `alerts_topic_arn` | `""` (aucun e-mail fourni → pas de topic SNS) |
 | `eic_endpoint_id` | `""` (`enable_eic_endpoint = false`) |
 
