@@ -48,8 +48,21 @@ function Invoke-Aws {
     $common = @("--region", $Region)
     if ($Profile) { $common += @("--profile", $Profile) }
 
-    $output = & aws @AwsArgs @common 2>&1
-    if ($LASTEXITCODE -ne 0) {
+    # PowerShell 5.1 : avec $ErrorActionPreference = "Stop", la moindre ligne
+    # ecrite sur stderr par un programme natif devient une erreur terminante.
+    # aws ecrit ses erreurs et ses progres sur stderr : on abaisse la
+    # preference pendant l'appel et on decide sur le code retour.
+    $previous = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        $output = & aws @AwsArgs @common 2>&1
+        $code = $LASTEXITCODE
+    }
+    finally {
+        $ErrorActionPreference = $previous
+    }
+
+    if ($code -ne 0) {
         throw (($output | Out-String).Trim())
     }
     return $output
@@ -68,8 +81,13 @@ Write-Host ""
 # 1. Existence du bucket
 # -----------------------------------------------------------------------------
 $exists = $false
-& aws s3api head-bucket --bucket $Bucket --region $Region 2>$null | Out-Null
-if ($LASTEXITCODE -eq 0) {
+$previous = $ErrorActionPreference
+$ErrorActionPreference = "Continue"
+& aws s3api head-bucket --bucket $Bucket --region $Region 2>&1 | Out-Null
+$code = $LASTEXITCODE
+$ErrorActionPreference = $previous
+
+if ($code -eq 0) {
     $exists = $true
     Write-Host "[=] Le bucket existe deja, configuration conservee."
 }
@@ -107,7 +125,9 @@ Invoke-Aws @(
     "s3api", "put-bucket-encryption",
     "--bucket", $Bucket,
     "--server-side-encryption-configuration",
-    '{"Rules":[{"ApplyServerSideEncryptionByDefault":{"SSEAlgorithm":"AES256"},"BucketKeyEnabled":true}]}'
+    # PowerShell 5.1 retire les guillemets doubles d'un argument natif : on les
+    # protege par un antislash pour que l'executable recoive du JSON valide.
+    '{\"Rules\":[{\"ApplyServerSideEncryptionByDefault\":{\"SSEAlgorithm\":\"AES256\"},\"BucketKeyEnabled\":true}]}'
 ) | Out-Null
 
 Write-Host "[~] Blocage de l'acces public..."
@@ -123,7 +143,7 @@ try {
     Invoke-Aws @(
         "s3api", "put-bucket-ownership-controls",
         "--bucket", $Bucket,
-        "--ownership-controls", '{"Rules":[{"ObjectOwnership":"BucketOwnerEnforced"}]}'
+        "--ownership-controls", '{\"Rules\":[{\"ObjectOwnership\":\"BucketOwnerEnforced\"}]}'
     ) | Out-Null
 }
 catch {
@@ -135,7 +155,7 @@ Invoke-Aws @(
     "s3api", "put-bucket-lifecycle-configuration",
     "--bucket", $Bucket,
     "--lifecycle-configuration",
-    '{"Rules":[{"ID":"expire-noncurrent","Status":"Enabled","Filter":{"Prefix":""},"NoncurrentVersionExpiration":{"NoncurrentDays":90}},{"ID":"abort-multipart","Status":"Enabled","Filter":{"Prefix":""},"AbortIncompleteMultipartUpload":{"DaysAfterInitiation":7}}]}'
+    '{\"Rules\":[{\"ID\":\"expire-noncurrent\",\"Status\":\"Enabled\",\"Filter\":{\"Prefix\":\"\"},\"NoncurrentVersionExpiration\":{\"NoncurrentDays\":90}},{\"ID\":\"abort-multipart\",\"Status\":\"Enabled\",\"Filter\":{\"Prefix\":\"\"},\"AbortIncompleteMultipartUpload\":{\"DaysAfterInitiation\":7}}]}'
 ) | Out-Null
 
 Write-Host "[~] Tags..."

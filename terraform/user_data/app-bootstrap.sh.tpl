@@ -285,6 +285,49 @@ fi
 
 BACKEND_STATE="non demande"
 %{ if backend_image != "" ~}
+# -----------------------------------------------------------------------------
+# 8b. Secrets applicatifs (SSM Parameter Store)
+#
+# Ce script ne contient aucune valeur sensible : seulement le NOM des deux
+# parametres. L'instance les lit au demarrage avec son role IAM, qui autorise
+# ssm:GetParameter sur /${project_name}/${environment}/*.
+#
+# Pourquoi un fichier et pas des -e :
+#   -e "DATABASE_URL=..." met la valeur sur la ligne de commande du processus.
+#   Le fichier evite ce passage par « ps ». A savoir pour rester honnete : Docker
+#   enregistre l'environnement resolu dans la configuration du conteneur, donc
+#   « docker inspect » affichera quand meme les valeurs. Le gain reel est
+#   ailleurs : rien dans git, rien dans terraform.tfvars, rien dans le state,
+#   rien dans le Launch Template.
+#   /run est un tmpfs et le fichier est en 600 : il ne survit pas a l'arret de
+#   l'instance.
+#
+# set +x : sans ça, le « set -x » du script ecrirait les valeurs en clair dans
+# /var/log/user-data.log et dans la console.
+# -----------------------------------------------------------------------------
+step "Secrets SSM"
+set +x
+DB_PARAM="/${project_name}/${environment}/database-url"
+JWT_PARAM="/${project_name}/${environment}/jwt-secret"
+
+get_secret() {
+  aws ssm get-parameter --name "$1" --with-decryption \
+    --region ${aws_region} --query Parameter.Value --output text 2>/dev/null || true
+}
+
+DB_URL=$(get_secret "$DB_PARAM")
+JWT_SECRET=$(get_secret "$JWT_PARAM")
+
+[ -n "$DB_URL" ] || die "parametre SSM vide ou illisible : $DB_PARAM (role IAM ? nom ? region ?)"
+[ -n "$JWT_SECRET" ] || die "parametre SSM vide ou illisible : $JWT_PARAM (role IAM ? nom ? region ?)"
+
+install -d -m 700 /run/app
+install -m 600 /dev/null /run/app/env
+printf 'DATABASE_URL=%s\nJWT_SECRET=%s\n' "$DB_URL" "$JWT_SECRET" > /run/app/env
+chmod 600 /run/app/env
+set -x
+echo "SSM: 2 valeurs chargees dans /run/app/env (600)"
+
 step "Conteneur backend"
 docker pull ${backend_image} || warn "pull de l'image backend impossible"
 docker rm -f backend >/dev/null 2>&1 || true
@@ -294,6 +337,7 @@ docker run -d \
   --network app-net \
   --network-alias backend \
   -v /mnt/efs:/data \
+  --env-file /run/app/env \
 %{ for key, value in backend_env ~}
   -e "${key}=${value}" \
 %{ endfor ~}

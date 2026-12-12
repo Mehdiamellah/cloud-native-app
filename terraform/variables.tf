@@ -139,7 +139,7 @@ variable "backend_image" {
 }
 
 variable "backend_env" {
-  description = "Variables d'environnement du conteneur backend. Jamais de secret ici : elles sont visibles dans le user_data."
+  description = "Variables d'environnement non sensibles du conteneur backend (NODE_ENV, PORT...). Elles finissent dans le user_data et dans le state : les secrets (DATABASE_URL, JWT_SECRET) sont lus dans SSM au demarrage, pas ici."
   type        = map(string)
   default     = {}
 }
