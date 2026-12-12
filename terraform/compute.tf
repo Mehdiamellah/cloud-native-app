@@ -137,10 +137,10 @@ resource "aws_launch_template" "app" {
     efs_access_point_id = aws_efs_access_point.app.id
     s3_bucket           = aws_s3_bucket.assets.bucket
     cloudfront_domain   = try(aws_cloudfront_distribution.this[0].domain_name, "")
-    app_image           = var.app_image
-    app_container_port  = var.app_container_port
-    app_host_port       = var.app_host_port
-    app_env             = var.app_env
+    frontend_image      = var.frontend_image
+    backend_image       = var.backend_image
+    frontend_host_port  = var.frontend_host_port
+    backend_env         = var.backend_env
     ecr_registry        = local.ecr_registry
   }))
 
@@ -203,8 +203,11 @@ resource "aws_autoscaling_group" "app" {
   force_delete = true
 
   launch_template {
-    id      = aws_launch_template.app.id
-    version = "$Latest"
+    id = aws_launch_template.app.id
+    # latest_version (et non "$Latest") : Terraform voit le changement de version
+    # et déclenche instance_refresh. Avec "$Latest", le plan est vide et les
+    # instances gardent l'ancien user_data.
+    version = aws_launch_template.app.latest_version
   }
 
   instance_refresh {

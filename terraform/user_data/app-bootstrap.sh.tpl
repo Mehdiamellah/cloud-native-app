@@ -1,50 +1,70 @@
 #!/bin/bash
 set -euxo pipefail
 
+# Tout ce que le script affiche part dans /var/log/user-data.log et dans la console.
 exec > >(tee /var/log/user-data.log | logger -t user-data -s 2>/dev/console) 2>&1
+
+# En cas d'échec, on veut la ligne exacte, pas seulement le code de sortie.
+trap 'echo "### ECHEC ligne $LINENO : $BASH_COMMAND"' ERR
 
 export DEBIAN_FRONTEND=noninteractive
 
-echo "=== Bootstrap Ubuntu ${project_name}-${environment} ==="
+# cloud-init fournit un PATH minimal : /snap/bin n'y est pas.
+# C'est ce qui a rendu l'agent SSM invisible et a cassé le premier déploiement.
+export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/snap/bin"
+
+echo "=== Bootstrap ${project_name}-${environment} ==="
+
+step() { echo; echo "----- $* -----"; }
+warn() { echo "ATTENTION: $*"; }
+die() {
+  echo "ERREUR FATALE: $*"
+  exit 1
+}
 
 # -----------------------------------------------------------------------------
-# Paquets de base
+# 1. Paquets de base
+#
+# Deux commandes volontairement séparées :
+#   - la première est critique : si elle échoue, l'instance ne sert à rien ;
+#   - la seconde est optionnelle : un paquet absent des dépôts ne doit pas
+#     tuer le script (c'est exactement l'erreur du 9 décembre).
 # -----------------------------------------------------------------------------
+step "Paquets de base"
 apt-get update -y
-apt-get install -y nginx docker.io jq curl unzip ca-certificates nfs-common stunnel4 ec2-instance-connect
+apt-get install -y nginx docker.io jq curl unzip ca-certificates nfs-common stunnel4
 
-# Client EFS officiel (pas de paquet apt dédié sur Ubuntu)
+apt-get install -y amazon-efs-utils || warn "amazon-efs-utils absent des dépôts apt"
+
+# Repli si le paquet n'existe pas dans cette version d'Ubuntu.
+# Le nom du binaire est vérifié juste après : c'est ça qui décide, pas le code retour.
 if ! command -v mount.efs >/dev/null 2>&1; then
-  curl -fsSL "https://amazon-efs-utils.aws.com/efs-utils-installer.sh" -o /tmp/efs-utils-installer.sh
-  sh /tmp/efs-utils-installer.sh --install
+  warn "mount.efs absent, tentative via le script d'installation AWS"
+  curl -fsSL "https://amazon-efs-utils.aws.com/efs-utils-installer.sh" -o /tmp/efs-utils.sh ||
+    warn "téléchargement du client EFS impossible"
+  if [ -s /tmp/efs-utils.sh ]; then
+    sh /tmp/efs-utils.sh --install || warn "installation du client EFS échouée"
+  fi
 fi
 
-# AWS CLI v2 (si absent de l'image)
+# Sans client EFS, pas de stockage partagé : là, oui, on arrête tout.
+command -v mount.efs >/dev/null 2>&1 || die "client EFS (mount.efs) introuvable"
+
+# AWS CLI v2 : nécessaire pour ECR et SSM Parameter Store.
 if ! command -v aws >/dev/null 2>&1; then
-  curl -fsSL "https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip" -o /tmp/awscliv2.zip
-  unzip -q /tmp/awscliv2.zip -d /tmp
-  /tmp/aws/install
-fi
-
-# Agent SSM (non préinstallé sur Ubuntu)
-if ! command -v amazon-ssm-agent >/dev/null 2>&1; then
-  curl -fsSL "https://s3.amazonaws.com/ec2-downloads-windows/SSMAgent/latest/debian_amd64/amazon-ssm-agent.deb" \
-    -o /tmp/amazon-ssm-agent.deb
-  dpkg -i /tmp/amazon-ssm-agent.deb || apt-get install -f -y
-fi
-systemctl enable --now amazon-ssm-agent
-
-# CloudWatch Agent (dépôt officiel AWS pour Ubuntu)
-if ! command -v amazon-cloudwatch-agent-ctl >/dev/null 2>&1; then
-  curl -fsSL "https://s3.amazonaws.com/amazoncloudwatch-agent/ubuntu/amd64/latest/amazon-cloudwatch-agent.deb" \
-    -o /tmp/amazon-cloudwatch-agent.deb
-  dpkg -i -E /tmp/amazon-cloudwatch-agent.deb || apt-get install -f -y
+  curl -fsSL "https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip" -o /tmp/awscliv2.zip ||
+    warn "téléchargement AWS CLI impossible"
+  if [ -s /tmp/awscliv2.zip ]; then
+    unzip -q /tmp/awscliv2.zip -d /tmp || warn "décompression AWS CLI échouée"
+    /tmp/aws/install || warn "installation AWS CLI échouée"
+  fi
 fi
 
 # -----------------------------------------------------------------------------
-# EFS : montage via point d'accès, avec retry le temps que les mount targets
-# soient disponibles.
+# 2. EFS : montage via point d'accès, avec retry le temps que les mount targets
+#    soient joignables.
 # -----------------------------------------------------------------------------
+step "Montage EFS"
 mkdir -p /mnt/efs
 
 for attempt in $(seq 1 30); do
@@ -56,10 +76,7 @@ for attempt in $(seq 1 30); do
   sleep 10
 done
 
-mountpoint -q /mnt/efs || {
-  echo "ERREUR : impossible de monter EFS"
-  exit 1
-}
+mountpoint -q /mnt/efs || die "impossible de monter EFS sur /mnt/efs"
 
 grep -q "${efs_id}" /etc/fstab || \
   echo "${efs_id}:/ /mnt/efs efs _netdev,tls,accesspoint=${efs_access_point_id},nofail 0 0" >> /etc/fstab
@@ -67,15 +84,72 @@ grep -q "${efs_id}" /etc/fstab || \
 mkdir -p /mnt/efs/uploads /mnt/efs/data
 
 # -----------------------------------------------------------------------------
-# Docker
+# 3. Docker
 # -----------------------------------------------------------------------------
+step "Docker"
 systemctl enable --now docker
-usermod -aG docker ubuntu || true
+usermod -aG docker ubuntu || warn "usermod ubuntu dans le groupe docker impossible"
 
 # -----------------------------------------------------------------------------
-# CloudWatch Agent
+# 4. Agent SSM
+#
+# Règle : cette étape ne doit JAMAIS tuer le script.
+# Elle est vérifiée à la fin par la présence réelle du processus, pas par un
+# code retour. Sur Ubuntu 24.04 l'agent est livré en snap : systemctl ne le
+# connaît pas, d'où les deux branches.
 # -----------------------------------------------------------------------------
-cat > /opt/aws/amazon-cloudwatch-agent/etc/config.json <<'CWEOF'
+step "Agent SSM"
+SSM_STATUS="absent"
+
+if snap list amazon-ssm-agent >/dev/null 2>&1; then
+  snap start amazon-ssm-agent >/dev/null 2>&1 || warn "snap start amazon-ssm-agent a échoué"
+  SSM_STATUS="snap"
+else
+  if ! command -v amazon-ssm-agent >/dev/null 2>&1; then
+    curl -fsSL "https://s3.amazonaws.com/ec2-downloads-windows/SSMAgent/latest/debian_amd64/amazon-ssm-agent.deb" \
+      -o /tmp/amazon-ssm-agent.deb || warn "téléchargement de l'agent SSM impossible"
+    if [ -s /tmp/amazon-ssm-agent.deb ]; then
+      dpkg -i /tmp/amazon-ssm-agent.deb >/dev/null 2>&1 ||
+        apt-get install -f -y >/dev/null 2>&1 ||
+        warn "installation .deb de l'agent SSM refusée"
+    fi
+  fi
+  if systemctl enable --now amazon-ssm-agent >/dev/null 2>&1; then
+    SSM_STATUS="deb"
+  fi
+fi
+
+sleep 5
+if pgrep -f amazon-ssm-agent >/dev/null 2>&1; then
+  SSM_STATUS="$SSM_STATUS (processus actif)"
+else
+  warn "agent SSM inactif : les sessions SSM ne fonctionneront pas"
+  SSM_STATUS="$SSM_STATUS (processus inactif)"
+fi
+echo "SSM: $SSM_STATUS"
+
+# -----------------------------------------------------------------------------
+# 5. Agent CloudWatch
+#
+# Deuxième piège de la même famille que le SSM : le bloc écrivait un fichier
+# dans /opt/aws/... même quand le paquet n'avait pas été installé. Ici, tout
+# est conditionné par la présence réelle du binaire de contrôle.
+# -----------------------------------------------------------------------------
+step "Agent CloudWatch"
+if ! command -v amazon-cloudwatch-agent-ctl >/dev/null 2>&1; then
+  curl -fsSL "https://s3.amazonaws.com/amazoncloudwatch-agent/ubuntu/amd64/latest/amazon-cloudwatch-agent.deb" \
+    -o /tmp/amazon-cloudwatch-agent.deb || warn "téléchargement de l'agent CloudWatch impossible"
+  if [ -s /tmp/amazon-cloudwatch-agent.deb ]; then
+    dpkg -i -E /tmp/amazon-cloudwatch-agent.deb >/dev/null 2>&1 ||
+      apt-get install -f -y >/dev/null 2>&1 ||
+      warn "installation .deb de l'agent CloudWatch refusée"
+  fi
+fi
+
+CW_CTL="/opt/aws/amazon-cloudwatch-agent/bin/amazon-cloudwatch-agent-ctl"
+if [ -x "$CW_CTL" ]; then
+  mkdir -p /opt/aws/amazon-cloudwatch-agent/etc
+  cat > /opt/aws/amazon-cloudwatch-agent/etc/config.json <<'CWEOF'
 {
   "agent": {
     "metrics_collection_interval": 60,
@@ -99,14 +173,17 @@ cat > /opt/aws/amazon-cloudwatch-agent/etc/config.json <<'CWEOF'
   }
 }
 CWEOF
-
-/opt/aws/amazon-cloudwatch-agent/bin/amazon-cloudwatch-agent-ctl \
-  -a fetch-config -m ec2 -s \
-  -c file:/opt/aws/amazon-cloudwatch-agent/etc/config.json
+  "$CW_CTL" -a fetch-config -m ec2 -s \
+    -c file:/opt/aws/amazon-cloudwatch-agent/etc/config.json ||
+    warn "démarrage de l'agent CloudWatch échoué"
+else
+  warn "agent CloudWatch non installé : pas de métriques mémoire/disque"
+fi
 
 # -----------------------------------------------------------------------------
-# Métadonnées de l'instance (IMDSv2)
+# 6. Métadonnées de l'instance (IMDSv2)
 # -----------------------------------------------------------------------------
+step "Métadonnées"
 TOKEN=$(curl -sX PUT "http://169.254.169.254/latest/api/token" \
   -H "X-aws-ec2-metadata-token-ttl-seconds: 21600")
 INSTANCE_ID=$(curl -s -H "X-aws-ec2-metadata-token: $TOKEN" \
@@ -115,61 +192,17 @@ AZ=$(curl -s -H "X-aws-ec2-metadata-token: $TOKEN" \
   http://169.254.169.254/latest/meta-data/placement/availability-zone)
 
 # -----------------------------------------------------------------------------
-# Nginx
+# 7. Nginx : retirer le site par défaut d'Ubuntu
 # -----------------------------------------------------------------------------
+step "Nginx - nettoyage"
 rm -f /etc/nginx/sites-enabled/default /etc/nginx/conf.d/default.conf
 sed -i 's/ default_server//g' /etc/nginx/nginx.conf || true
 
-%{ if app_image != "" ~}
+%{ if frontend_image == "" ~}
 # -----------------------------------------------------------------------------
-# Application conteneurisée
+# 8a. Aucune image fournie : page de démonstration statique
 # -----------------------------------------------------------------------------
-aws ecr get-login-password --region ${aws_region} 2>/dev/null | \
-  docker login --username AWS --password-stdin ${ecr_registry} || true
-
-docker pull ${app_image}
-
-docker rm -f app || true
-
-docker run -d \
-  --name app \
-  --restart unless-stopped \
-  -p 127.0.0.1:${app_host_port}:${app_container_port} \
-  -v /mnt/efs:/data \
-%{ for key, value in app_env ~}
-  -e "${key}=${value}" \
-%{ endfor ~}
-  ${app_image}
-
-cat > /etc/nginx/conf.d/app.conf <<'NGINXEOF'
-server {
-    listen 80 default_server;
-    server_name _;
-
-    location = /health {
-        access_log off;
-        return 200 "healthy\n";
-        add_header Content-Type text/plain;
-    }
-
-    location / {
-        proxy_pass http://127.0.0.1:${app_host_port};
-        proxy_http_version 1.1;
-        proxy_set_header Host $host;
-        proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Proto $scheme;
-        proxy_set_header Upgrade $http_upgrade;
-        proxy_set_header Connection "upgrade";
-        proxy_read_timeout 60s;
-    }
-}
-NGINXEOF
-
-%{ else ~}
-# -----------------------------------------------------------------------------
-# Page de démonstration (aucune image applicative fournie)
-# -----------------------------------------------------------------------------
+step "Page de démonstration"
 cat > /var/www/html/index.html <<HTML
 <!DOCTYPE html>
 <html lang="fr">
@@ -227,10 +260,144 @@ server {
     }
 }
 NGINXEOF
+
+%{ else ~}
+# -----------------------------------------------------------------------------
+# 8b. Application conteneurisée
+#
+# Point structurel à connaître : le nginx DU FRONTEND contient
+#     proxy_pass http://backend:3000/;
+# Nginx résout ce nom au chargement de sa configuration. Donc le conteneur
+# backend doit exister AVANT le frontend, sur le même réseau Docker, avec
+# l'alias "backend". Sinon le frontend refuse de démarrer :
+#     [emerg] host not found in upstream "backend"
+# -----------------------------------------------------------------------------
+step "Réseau Docker"
+docker network inspect app-net >/dev/null 2>&1 || docker network create app-net
+
+step "Authentification ECR"
+if aws ecr get-login-password --region ${aws_region} 2>/dev/null |
+  docker login --username AWS --password-stdin ${ecr_registry} >/dev/null 2>&1; then
+  echo "ECR: authentifié"
+else
+  warn "ECR: authentification impossible (image publique, ou IAM/nat à vérifier)"
+fi
+
+BACKEND_STATE="non demande"
+%{ if backend_image != "" ~}
+step "Conteneur backend"
+docker pull ${backend_image} || warn "pull de l'image backend impossible"
+docker rm -f backend >/dev/null 2>&1 || true
+docker run -d \
+  --name backend \
+  --restart unless-stopped \
+  --network app-net \
+  --network-alias backend \
+  -v /mnt/efs:/data \
+%{ for key, value in backend_env ~}
+  -e "${key}=${value}" \
+%{ endfor ~}
+  ${backend_image} || warn "démarrage du conteneur backend impossible"
+
+# Le conteneur doit exister (pas forcément être sain) pour que le nom "backend"
+# soit résolvable par le frontend.
+sleep 3
+BACKEND_STATE=$(docker inspect -f '{{.State.Status}}' backend 2>/dev/null || echo "absent")
+echo "backend: $BACKEND_STATE"
+if [ "$BACKEND_STATE" != "running" ]; then
+  warn "backend non démarré — vérifier: docker logs backend"
+  warn "cause la plus fréquente : DATABASE_URL absente (Prisma refuse de démarrer sans base)"
+fi
+%{ endif ~}
+
+step "Conteneur frontend"
+docker pull ${frontend_image} || die "pull de l'image frontend impossible"
+docker rm -f frontend >/dev/null 2>&1 || true
+docker run -d \
+  --name frontend \
+  --restart unless-stopped \
+  --network app-net \
+  -p 127.0.0.1:${frontend_host_port}:80 \
+  ${frontend_image} || die "démarrage du conteneur frontend impossible"
+
+sleep 3
+FRONTEND_STATE=$(docker inspect -f '{{.State.Status}}' frontend 2>/dev/null || echo "absent")
+[ "$FRONTEND_STATE" = "running" ] || die "conteneur frontend non démarré — vérifier: docker logs frontend"
+
+# -----------------------------------------------------------------------------
+# 9. Nginx de l'hôte : tout transmettre au conteneur frontend.
+#
+# /health est volontairement servi PAR LE CONTENEUR (proxy_pass vers "/").
+# Une réponse 200 prouve donc : nginx de l'hôte -> conteneur -> nginx du conteneur.
+# Ce n'est pas encore l'API : quand une base existera, on fera pointer
+# health_check_path vers /api/health, qui traverse backend -> Postgres.
+# -----------------------------------------------------------------------------
+step "Nginx - configuration"
+cat > /etc/nginx/conf.d/app.conf <<'NGINXEOF'
+server {
+    listen 80 default_server;
+    server_name _;
+
+    location = /health {
+        access_log off;
+        proxy_pass http://127.0.0.1:${frontend_host_port}/;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_connect_timeout 2s;
+        proxy_read_timeout 5s;
+    }
+
+    location / {
+        proxy_pass http://127.0.0.1:${frontend_host_port};
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+        proxy_read_timeout 60s;
+    }
+}
+NGINXEOF
+
 %{ endif ~}
 
 nginx -t
 systemctl enable --now nginx
 systemctl restart nginx
 
+# -----------------------------------------------------------------------------
+# 10. Vérification finale
+#
+# Sans cette section, « le script est passé » ne veut rien dire.
+# C'est ce contrôle qui manquait le 9 décembre : l'instance était annoncée saine
+# alors que nginx servait sa page par défaut.
+# -----------------------------------------------------------------------------
+step "Vérifications finales"
+mountpoint -q /mnt/efs || die "EFS n'est plus monté"
+echo "EFS: monté sur /mnt/efs"
+
+docker ps --format 'table {{.Names}}\t{{.Status}}\t{{.Image}}' || warn "docker ps a échoué"
+
+HTTP_CODE="000"
+for attempt in $(seq 1 10); do
+  HTTP_CODE=$(curl -s -o /dev/null -w '%%{http_code}' --max-time 5 http://127.0.0.1/health || echo "000")
+  if [ "$HTTP_CODE" = "200" ]; then
+    break
+  fi
+  echo "health check: $HTTP_CODE (tentative $attempt/10)"
+  sleep 3
+done
+
+if [ "$HTTP_CODE" != "200" ]; then
+  die "l'application ne répond pas : GET http://127.0.0.1/health -> $HTTP_CODE"
+fi
+echo "health check: 200 OK"
+
+echo
 echo "=== Bootstrap terminé sur $INSTANCE_ID ($AZ) ==="
+echo "SSM     : $SSM_STATUS"
+echo "backend : $BACKEND_STATE"
+echo "http    : $HTTP_CODE sur /health"
+echo "log     : /var/log/user-data.log"

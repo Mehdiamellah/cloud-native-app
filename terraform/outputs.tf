@@ -73,9 +73,9 @@ output "ssm_start_session_command" {
   value       = try("aws ssm start-session --target ${aws_instance.bastion[0].id} --region ${var.aws_region}", "")
 }
 
-output "ecr_repository_url" {
-  description = "URL du dépôt ECR (vide si désactivé)."
-  value       = try(aws_ecr_repository.app[0].repository_url, "")
+output "ecr_repository_urls" {
+  description = "URL des dépôts ECR, indexées par nom : frontend, backend (vide si ECR désactivé)."
+  value       = { for name, repo in aws_ecr_repository.app : name => repo.repository_url }
 }
 
 output "cloudwatch_dashboard_url" {
