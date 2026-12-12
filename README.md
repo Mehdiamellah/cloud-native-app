@@ -112,6 +112,7 @@ projet-cloud/
     ├── monitoring.tf
     ├── outputs.tf
     ├── terraform.tfvars.example
+    ├── backend.tf
     ├── backend.tf.example
     └── user_data/
         └── app-bootstrap.sh.tpl
@@ -305,4 +306,4 @@ Détails : `app/README.md` et `docs/DEPLOIEMENT.md`.
 - **Pas de Route 53** : l'accès se fait par le DNS de l'ALB ; un domaine personnalisé peut être ajouté.
 - **Pas de CI/CD** : pipeline GitHub Actions / CodePipeline possible.
 - **Pas de tests automatisés** : Terratest ou `terraform test` peuvent compléter.
-- **État Terraform local par défaut** : activer le backend S3 (`backend.tf.example`) pour un travail en équipe.
+- **State distant** : activé (`terraform/backend.tf`, bucket S3 + `use_lockfile`). Le bucket se crée une fois avec `scripts/bootstrap-state.ps1`.
