@@ -29,3 +29,9 @@ __pycache__/
 # Clés SSH générées localement par scripts/create-keypair.ps1
 webapp-ha-dev-key
 webapp-ha-dev-key.pub
+
+# Application (monorepo) : dépendances, artefacts de build, secrets locaux
+app/**/node_modules/
+app/**/dist/
+app/**/.env
+!app/**/.env.example
