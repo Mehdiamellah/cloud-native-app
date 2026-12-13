@@ -84,11 +84,6 @@ projet-cloud/
 ├── .gitignore
 ├── app/
 │   └── README.md                 # Comment brancher son application conteneurisée
-├── docs/
-│   ├── ARCHITECTURE.md           # Détails techniques et choix de conception
-│   ├── DEPLOIEMENT.md            # Procédure pas à pas, tests, dépannage
-│   ├── SOUTENANCE.md             # Scénario de démo et questions/réponses
-│   └── COUTS.md                  # Estimation de coût et optimisations
 ├── scripts/
 │   ├── init.ps1
 │   ├── plan.ps1
@@ -168,8 +163,8 @@ cd C:\Users\thund\Desktop\projet-cloud
 .\scripts\apply.ps1
 ```
 
-> ⚠️ **Coût** : l'architecture complète coûte environ **100–130 $/mois** en on-demand
-> (voir `docs/COUTS.md`). Pensez à `terraform destroy` après la soutenance.
+> ⚠️ **Coût** : l'architecture complète coûte environ **100–130 $/mois** en on-demand.
+> Pensez à `terraform destroy` après la soutenance.
 
 ---
 
@@ -244,7 +239,7 @@ L'ASG doit recréer une instance et revenir à 2 instances `InService`.
 ### Test 3 — Stockage partagé EFS
 
 Se connecter à une instance via SSM, écrire un fichier dans `/mnt/efs/uploads`,
-puis vérifier sa présence depuis l'autre instance. Voir `docs/DEPLOIEMENT.md`.
+puis vérifier sa présence depuis l'autre instance.
 
 ---
 
@@ -258,7 +253,7 @@ Le projet est prêt pour une application Docker :
 4. Le frontend écoute sur `80`, le backend sur `3000` (réseau Docker `app-net`, alias `backend`).
 5. `GET /health` doit répondre `200` : c'est ce que l'ALB teste.
 
-Détails : `app/README.md` et `docs/DEPLOIEMENT.md`.
+Détails : `app/README.md`.
 
 ---
 
@@ -268,7 +263,7 @@ Détails : `app/README.md` et `docs/DEPLOIEMENT.md`.
 - SSH uniquement depuis le bastion, et seulement si `admin_cidr` est renseigné.
 - Accès recommandé : **SSM Session Manager** (pas de port 22 ouvert).
 - SSH sans clé persistante possible via **EC2 Instance Connect Endpoint** (`enable_eic_endpoint = true`).
-- Génération de clé SSH optionnelle : `.\scripts\create-keypair.ps1` (voir `docs/DEPLOIEMENT.md` §9.0).
+- Génération de clé SSH optionnelle : `.\scripts\create-keypair.ps1`.
 - S3 : accès public bloqué, chiffrement SSE-S3, versioning, CloudFront via OAC.
 - EFS : chiffré au repos, NFS limité au Security Group applicatif.
 - IAM : rôle d'instance dédié, pas de clés d'accès sur les machines.
@@ -278,23 +273,11 @@ Détails : `app/README.md` et `docs/DEPLOIEMENT.md`.
 
 ---
 
-## 11. Documentation détaillée
+## 11. Documentation de l'application
 
-- [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — architecture, flux, sécurité, choix techniques
-- [`docs/DEPLOIEMENT.md`](docs/DEPLOIEMENT.md) — procédure complète, tests, dépannage
-- [`docs/SOUTENANCE.md`](docs/SOUTENANCE.md) — scénario de démonstration et Q/R
-- [`docs/COUTS.md`](docs/COUTS.md) — estimation et optimisation des coûts
-- [`docs/RAPPORT.md`](docs/RAPPORT.md) — squelette de rapport à compléter
-- [`docs/NOTES-EXPLICATION.md`](docs/NOTES-EXPLICATION.md) — notes de compréhension, fichier par fichier
-- [`docs/NOTES-EXPLICATION.pdf`](docs/NOTES-EXPLICATION.pdf) — **la même chose en PDF, prête à partager**
-- [`docs/SCHEMA-ARCHITECTURE.png`](docs/SCHEMA-ARCHITECTURE.png) — schéma complet : cycle d'une requête + plan de contrôle Terraform
 - [`app/README.md`](app/README.md) — intégration de l'application conteneurisée
-
-> **Régénérer le PDF** après une modification des notes :
-> `python docs/build_pdf.py` (nécessite `markdown`, `pymupdf` et Chrome).
->
-> **Régénérer le schéma** : `python docs/build_schema.py` (produit le `.svg` puis le `.png`).
-> Pour l'insérer dans un rapport Markdown : `![Architecture](SCHEMA-ARCHITECTURE.png)`.
+- Chaque module Terraform est commenté à l'endroit où la décision se prend
+  (`terraform/network.tf`, `terraform/compute.tf`, `terraform/alb.tf`...).
 
 ---
 

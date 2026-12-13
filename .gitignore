@@ -35,3 +35,6 @@ app/**/node_modules/
 app/**/dist/
 app/**/.env
 !app/**/.env.example
+
+# Documents de travail gardes en local, hors du depot
+docs/
