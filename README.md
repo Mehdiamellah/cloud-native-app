@@ -18,7 +18,7 @@ Infrastructure **AWS** entièrement décrite en **Terraform** pour le sujet n°2
 | VPC Multi-AZ | VPC `10.0.0.0/16`, 2 AZ, sous-réseaux publics et privés, NAT Gateway par AZ |
 | Répartition de charge via ALB | Application Load Balancer public + Target Group + health checks |
 | Calcul en sous-réseau privé | Instances EC2 dans les sous-réseaux privés, sans IP publique |
-| Reverse proxy / bastion en sous-réseau public | ALB public + bastion EC2 public (SSH restreint / SSM) |
+| Reverse proxy en sous-réseau public | ALB public ; aucun bastion : l'administration passe par SSM |
 | Stockage statique et médias sur S3 + CDN | Bucket S3 privé + CloudFront avec Origin Access Control (OAC) |
 | Stockage partagé persistant entre serveurs | Amazon EFS monté sur `/mnt/efs` via un point d'accès |
 | Instances EC2 pilotées par Auto Scaling | Launch Template + ASG + Target Tracking (CPU et requêtes) |
@@ -38,7 +38,7 @@ flowchart TB
 
     subgraph VPC["VPC 10.0.0.0/16 - Multi-AZ"]
         subgraph AZ1["AZ us-east-1a"]
-            PUB1["Subnet public 10.0.1.0/24<br/>ALB / NAT / Bastion"]
+            PUB1["Subnet public 10.0.1.0/24<br/>ALB / NAT"]
             PRIV1["Subnet privé 10.0.11.0/24<br/>EC2 app + mount EFS"]
         end
         subgraph AZ2["AZ us-east-1b"]
@@ -52,9 +52,7 @@ flowchart TB
         APP2 --> EFS
         APP1 --> S3
         APP2 --> S3
-        ADMIN["Administrateur"] --> BASTION["Bastion public"]
-        BASTION --> APP1
-        ADMIN -.->|SSM Session Manager| APP1
+        ADMIN["Administrateur"] -.->|SSM Session Manager| APP1
         ADMIN -.->|SSM Session Manager| APP2
     end
 
@@ -72,7 +70,7 @@ flowchart TB
 4. **EC2 → EFS** : montage NFS partagé pour les fichiers persistants.
 5. **EC2 → S3** : lecture/écriture des assets via le rôle IAM (pas de clé statique).
 6. **Utilisateur → CloudFront → S3** : diffusion des assets statiques avec cache.
-7. **Admin → bastion / SSM** : accès d'exploitation sans exposer les instances privées.
+7. **Admin → SSM Session Manager** : session ouverte vers une instance privée, sans port 22 ni clé SSH.
 
 ---
 
@@ -84,11 +82,6 @@ projet-cloud/
 ├── .gitignore
 ├── app/
 │   └── README.md                 # Comment brancher son application conteneurisée
-├── docs/
-│   ├── ARCHITECTURE.md           # Détails techniques et choix de conception
-│   ├── DEPLOIEMENT.md            # Procédure pas à pas, tests, dépannage
-│   ├── SOUTENANCE.md             # Scénario de démo et questions/réponses
-│   └── COUTS.md                  # Estimation de coût et optimisations
 ├── scripts/
 │   ├── init.ps1
 │   ├── plan.ps1
@@ -112,6 +105,7 @@ projet-cloud/
     ├── monitoring.tf
     ├── outputs.tf
     ├── terraform.tfvars.example
+    ├── backend.tf
     ├── backend.tf.example
     └── user_data/
         └── app-bootstrap.sh.tpl
@@ -126,7 +120,7 @@ projet-cloud/
 - Un compte AWS avec les droits de création : VPC, EC2, IAM, ELB, EFS, S3, CloudFront, CloudWatch, ECR, SNS
 - Droits suffisants pour créer des rôles IAM et des instances EC2
 - Toutes les EC2 utilisent **Ubuntu 24.04 LTS** (AMI Canonical, sélection automatique)
-- (Optionnel) Une paire de clés EC2 existante pour le SSH
+- **Aucune clé SSH n'est nécessaire** : l'accès se fait par SSM Session Manager
 - (Optionnel) Un certificat ACM dans `us-east-1` pour HTTPS
 
 Vérifier l'identité AWS utilisée **avant tout** :
@@ -167,8 +161,8 @@ cd C:\Users\thund\Desktop\projet-cloud
 .\scripts\apply.ps1
 ```
 
-> ⚠️ **Coût** : l'architecture complète coûte environ **100–130 $/mois** en on-demand
-> (voir `docs/COUTS.md`). Pensez à `terraform destroy` après la soutenance.
+> ⚠️ **Coût** : l'architecture complète coûte environ **100–130 $/mois** en on-demand.
+> Pensez à `terraform destroy` après la soutenance.
 
 ---
 
@@ -187,9 +181,9 @@ cd C:\Users\thund\Desktop\projet-cloud
 | `backend_image` | `""` | Image Docker du backend (port 3000) ; vide = pas de backend |
 | `frontend_host_port` | `8080` | Port loopback publié sur l'hôte |
 | `health_check_path` | `/health` | Chemin testé par l'ALB (doit prouver l'app) |
-| `enable_bastion` | `true` | Créer le bastion public |
-| `enable_eic_endpoint` | `false` | SSH sans clé via EC2 Instance Connect Endpoint |
-| `admin_cidr` | `""` | CIDR SSH autorisé ; vide = SSM uniquement |
+| `enable_bastion` | `false` | Bastion SSH optionnel ; **désactivé** : l'accès passe par SSM |
+| `enable_eic_endpoint` | `false` | EC2 Instance Connect Endpoint (~73 $/mois, non utilisé) |
+| `admin_cidr` | `""` | CIDR SSH autorisé, seulement si `enable_bastion = true` |
 | `certificate_arn` | `""` | Certificat ACM pour HTTPS |
 | `enable_cloudfront` | `true` | Activer CloudFront + OAC |
 | `enable_ecr` | `true` | Créer le dépôt ECR |
@@ -212,9 +206,10 @@ Après `terraform apply` :
 | `s3_bucket_name` | Bucket S3 des assets |
 | `efs_file_system_id` | ID EFS |
 | `autoscaling_group_name` | Nom de l'ASG (tests de failover) |
-| `bastion_instance_id` | ID du bastion |
-| `eic_endpoint_id` | ID de l'EC2 Instance Connect Endpoint (si activé) |
-| `ssm_start_session_command` | Commande SSM prête à copier |
+| `ssm_connect_command` | Commande qui ouvre une session SSM sur une instance de l'ASG |
+| `ssm_start_session_command` | Modèle de commande SSM (remplacer `<INSTANCE_ID>`) |
+| `bastion_instance_id` | ID du bastion (vide : désactivé par défaut) |
+| `eic_endpoint_id` | ID de l'EC2 Instance Connect Endpoint (vide : désactivé) |
 | `ecr_repository_urls` | Dépôts ECR `frontend` et `backend` |
 | `cloudwatch_dashboard_url` | Dashboard CloudWatch |
 
@@ -243,7 +238,7 @@ L'ASG doit recréer une instance et revenir à 2 instances `InService`.
 ### Test 3 — Stockage partagé EFS
 
 Se connecter à une instance via SSM, écrire un fichier dans `/mnt/efs/uploads`,
-puis vérifier sa présence depuis l'autre instance. Voir `docs/DEPLOIEMENT.md`.
+puis vérifier sa présence depuis l'autre instance.
 
 ---
 
@@ -257,17 +252,18 @@ Le projet est prêt pour une application Docker :
 4. Le frontend écoute sur `80`, le backend sur `3000` (réseau Docker `app-net`, alias `backend`).
 5. `GET /health` doit répondre `200` : c'est ce que l'ALB teste.
 
-Détails : `app/README.md` et `docs/DEPLOIEMENT.md`.
+Détails : `app/README.md`.
 
 ---
 
 ## 10. Sécurité
 
 - Aucune instance applicative n'a d'IP publique.
-- SSH uniquement depuis le bastion, et seulement si `admin_cidr` est renseigné.
-- Accès recommandé : **SSM Session Manager** (pas de port 22 ouvert).
-- SSH sans clé persistante possible via **EC2 Instance Connect Endpoint** (`enable_eic_endpoint = true`).
-- Génération de clé SSH optionnelle : `.\scripts\create-keypair.ps1` (voir `docs/DEPLOIEMENT.md` §9.0).
+- **Aucun port d'administration ouvert** : le port 22 n'est autorisé depuis nulle part.
+- Accès d'exploitation : **SSM Session Manager**, authentifié par IAM et tracé dans CloudTrail.
+- Aucune clé SSH à gérer, à ranger ou à faire tourner.
+- Le bastion et EC2 Instance Connect Endpoint restent disponibles en option
+  (`enable_bastion`, `enable_eic_endpoint`) mais sont désactivés par défaut.
 - S3 : accès public bloqué, chiffrement SSE-S3, versioning, CloudFront via OAC.
 - EFS : chiffré au repos, NFS limité au Security Group applicatif.
 - IAM : rôle d'instance dédié, pas de clés d'accès sur les machines.
@@ -277,23 +273,11 @@ Détails : `app/README.md` et `docs/DEPLOIEMENT.md`.
 
 ---
 
-## 11. Documentation détaillée
+## 11. Documentation de l'application
 
-- [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — architecture, flux, sécurité, choix techniques
-- [`docs/DEPLOIEMENT.md`](docs/DEPLOIEMENT.md) — procédure complète, tests, dépannage
-- [`docs/SOUTENANCE.md`](docs/SOUTENANCE.md) — scénario de démonstration et Q/R
-- [`docs/COUTS.md`](docs/COUTS.md) — estimation et optimisation des coûts
-- [`docs/RAPPORT.md`](docs/RAPPORT.md) — squelette de rapport à compléter
-- [`docs/NOTES-EXPLICATION.md`](docs/NOTES-EXPLICATION.md) — notes de compréhension, fichier par fichier
-- [`docs/NOTES-EXPLICATION.pdf`](docs/NOTES-EXPLICATION.pdf) — **la même chose en PDF, prête à partager**
-- [`docs/SCHEMA-ARCHITECTURE.png`](docs/SCHEMA-ARCHITECTURE.png) — schéma complet : cycle d'une requête + plan de contrôle Terraform
 - [`app/README.md`](app/README.md) — intégration de l'application conteneurisée
-
-> **Régénérer le PDF** après une modification des notes :
-> `python docs/build_pdf.py` (nécessite `markdown`, `pymupdf` et Chrome).
->
-> **Régénérer le schéma** : `python docs/build_schema.py` (produit le `.svg` puis le `.png`).
-> Pour l'insérer dans un rapport Markdown : `![Architecture](SCHEMA-ARCHITECTURE.png)`.
+- Chaque module Terraform est commenté à l'endroit où la décision se prend
+  (`terraform/network.tf`, `terraform/compute.tf`, `terraform/alb.tf`...).
 
 ---
 
@@ -305,4 +289,4 @@ Détails : `app/README.md` et `docs/DEPLOIEMENT.md`.
 - **Pas de Route 53** : l'accès se fait par le DNS de l'ALB ; un domaine personnalisé peut être ajouté.
 - **Pas de CI/CD** : pipeline GitHub Actions / CodePipeline possible.
 - **Pas de tests automatisés** : Terratest ou `terraform test` peuvent compléter.
-- **État Terraform local par défaut** : activer le backend S3 (`backend.tf.example`) pour un travail en équipe.
+- **State distant** : activé (`terraform/backend.tf`, bucket S3 + `use_lockfile`). Le bucket se crée une fois avec `scripts/bootstrap-state.ps1`.

@@ -68,9 +68,14 @@ output "eic_endpoint_id" {
   value       = try(aws_ec2_instance_connect_endpoint.this[0].id, "")
 }
 
+output "ssm_connect_command" {
+  description = "Commande a lancer pour ouvrir une session SSM sur une instance de l'ASG (choix interactif)."
+  value       = ".\\scripts\\ssm-connect.ps1"
+}
+
 output "ssm_start_session_command" {
-  description = "Commande pour ouvrir une session SSM sur le bastion."
-  value       = try("aws ssm start-session --target ${aws_instance.bastion[0].id} --region ${var.aws_region}", "")
+  description = "Modele de commande SSM. Remplacer <INSTANCE_ID> par un ID d'instance de l'ASG."
+  value       = "aws ssm start-session --target <INSTANCE_ID> --region ${var.aws_region}"
 }
 
 output "ecr_repository_urls" {

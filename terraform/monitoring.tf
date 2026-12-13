@@ -176,9 +176,7 @@ resource "aws_cloudwatch_dashboard" "this" {
 }
 
 # -----------------------------------------------------------------------------
-# VPC Flow Logs : volontairement absents de ce projet.
-# Coût ≈ 0,50 $/Go ingéré pour un flux de métadonnées très bavard, sans alarme
-# associée : le rapport valeur/prix est le plus mauvais du projet.
-# Voir docs/NOTES-EXPLICATION.md, Annexe H, section « Le choix de ne pas avoir
-# de Flow Logs ».
+# VPC Flow Logs : volontairement absents de ce projet. Coût ≈ 0,50 $/Go ingéré
+# pour un flux de métadonnées très bavard, sans alarme associée : le rapport
+# valeur/prix est le plus mauvais du projet.
 # -----------------------------------------------------------------------------
