@@ -1,6 +1,6 @@
 import { Kafka } from 'kafkajs';
 
-// 1. Le client — même reflexe que redis.ts : var d'env + fallback
+// 1. Le client - meme reflexe que cache.ts : var d'env + fallback
 const kafka = new Kafka({
   clientId: 'match-backend',
   brokers: [process.env.KAFKA_BROKERS ?? 'kafka:9092'],
