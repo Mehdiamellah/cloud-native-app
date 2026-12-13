@@ -18,7 +18,7 @@ Infrastructure **AWS** entièrement décrite en **Terraform** pour le sujet n°2
 | VPC Multi-AZ | VPC `10.0.0.0/16`, 2 AZ, sous-réseaux publics et privés, NAT Gateway par AZ |
 | Répartition de charge via ALB | Application Load Balancer public + Target Group + health checks |
 | Calcul en sous-réseau privé | Instances EC2 dans les sous-réseaux privés, sans IP publique |
-| Reverse proxy / bastion en sous-réseau public | ALB public + bastion EC2 public (SSH restreint / SSM) |
+| Reverse proxy en sous-réseau public | ALB public ; aucun bastion : l'administration passe par SSM |
 | Stockage statique et médias sur S3 + CDN | Bucket S3 privé + CloudFront avec Origin Access Control (OAC) |
 | Stockage partagé persistant entre serveurs | Amazon EFS monté sur `/mnt/efs` via un point d'accès |
 | Instances EC2 pilotées par Auto Scaling | Launch Template + ASG + Target Tracking (CPU et requêtes) |
@@ -38,7 +38,7 @@ flowchart TB
 
     subgraph VPC["VPC 10.0.0.0/16 - Multi-AZ"]
         subgraph AZ1["AZ us-east-1a"]
-            PUB1["Subnet public 10.0.1.0/24<br/>ALB / NAT / Bastion"]
+            PUB1["Subnet public 10.0.1.0/24<br/>ALB / NAT"]
             PRIV1["Subnet privé 10.0.11.0/24<br/>EC2 app + mount EFS"]
         end
         subgraph AZ2["AZ us-east-1b"]
@@ -52,9 +52,7 @@ flowchart TB
         APP2 --> EFS
         APP1 --> S3
         APP2 --> S3
-        ADMIN["Administrateur"] --> BASTION["Bastion public"]
-        BASTION --> APP1
-        ADMIN -.->|SSM Session Manager| APP1
+        ADMIN["Administrateur"] -.->|SSM Session Manager| APP1
         ADMIN -.->|SSM Session Manager| APP2
     end
 
@@ -72,7 +70,7 @@ flowchart TB
 4. **EC2 → EFS** : montage NFS partagé pour les fichiers persistants.
 5. **EC2 → S3** : lecture/écriture des assets via le rôle IAM (pas de clé statique).
 6. **Utilisateur → CloudFront → S3** : diffusion des assets statiques avec cache.
-7. **Admin → bastion / SSM** : accès d'exploitation sans exposer les instances privées.
+7. **Admin → SSM Session Manager** : session ouverte vers une instance privée, sans port 22 ni clé SSH.
 
 ---
 
@@ -122,7 +120,7 @@ projet-cloud/
 - Un compte AWS avec les droits de création : VPC, EC2, IAM, ELB, EFS, S3, CloudFront, CloudWatch, ECR, SNS
 - Droits suffisants pour créer des rôles IAM et des instances EC2
 - Toutes les EC2 utilisent **Ubuntu 24.04 LTS** (AMI Canonical, sélection automatique)
-- (Optionnel) Une paire de clés EC2 existante pour le SSH
+- **Aucune clé SSH n'est nécessaire** : l'accès se fait par SSM Session Manager
 - (Optionnel) Un certificat ACM dans `us-east-1` pour HTTPS
 
 Vérifier l'identité AWS utilisée **avant tout** :
@@ -183,9 +181,9 @@ cd C:\Users\thund\Desktop\projet-cloud
 | `backend_image` | `""` | Image Docker du backend (port 3000) ; vide = pas de backend |
 | `frontend_host_port` | `8080` | Port loopback publié sur l'hôte |
 | `health_check_path` | `/health` | Chemin testé par l'ALB (doit prouver l'app) |
-| `enable_bastion` | `true` | Créer le bastion public |
-| `enable_eic_endpoint` | `false` | SSH sans clé via EC2 Instance Connect Endpoint |
-| `admin_cidr` | `""` | CIDR SSH autorisé ; vide = SSM uniquement |
+| `enable_bastion` | `false` | Bastion SSH optionnel ; **désactivé** : l'accès passe par SSM |
+| `enable_eic_endpoint` | `false` | EC2 Instance Connect Endpoint (~73 $/mois, non utilisé) |
+| `admin_cidr` | `""` | CIDR SSH autorisé, seulement si `enable_bastion = true` |
 | `certificate_arn` | `""` | Certificat ACM pour HTTPS |
 | `enable_cloudfront` | `true` | Activer CloudFront + OAC |
 | `enable_ecr` | `true` | Créer le dépôt ECR |
@@ -208,9 +206,10 @@ Après `terraform apply` :
 | `s3_bucket_name` | Bucket S3 des assets |
 | `efs_file_system_id` | ID EFS |
 | `autoscaling_group_name` | Nom de l'ASG (tests de failover) |
-| `bastion_instance_id` | ID du bastion |
-| `eic_endpoint_id` | ID de l'EC2 Instance Connect Endpoint (si activé) |
-| `ssm_start_session_command` | Commande SSM prête à copier |
+| `ssm_connect_command` | Commande qui ouvre une session SSM sur une instance de l'ASG |
+| `ssm_start_session_command` | Modèle de commande SSM (remplacer `<INSTANCE_ID>`) |
+| `bastion_instance_id` | ID du bastion (vide : désactivé par défaut) |
+| `eic_endpoint_id` | ID de l'EC2 Instance Connect Endpoint (vide : désactivé) |
 | `ecr_repository_urls` | Dépôts ECR `frontend` et `backend` |
 | `cloudwatch_dashboard_url` | Dashboard CloudWatch |
 
@@ -260,10 +259,11 @@ Détails : `app/README.md`.
 ## 10. Sécurité
 
 - Aucune instance applicative n'a d'IP publique.
-- SSH uniquement depuis le bastion, et seulement si `admin_cidr` est renseigné.
-- Accès recommandé : **SSM Session Manager** (pas de port 22 ouvert).
-- SSH sans clé persistante possible via **EC2 Instance Connect Endpoint** (`enable_eic_endpoint = true`).
-- Génération de clé SSH optionnelle : `.\scripts\create-keypair.ps1`.
+- **Aucun port d'administration ouvert** : le port 22 n'est autorisé depuis nulle part.
+- Accès d'exploitation : **SSM Session Manager**, authentifié par IAM et tracé dans CloudTrail.
+- Aucune clé SSH à gérer, à ranger ou à faire tourner.
+- Le bastion et EC2 Instance Connect Endpoint restent disponibles en option
+  (`enable_bastion`, `enable_eic_endpoint`) mais sont désactivés par défaut.
 - S3 : accès public bloqué, chiffrement SSE-S3, versioning, CloudFront via OAC.
 - EFS : chiffré au repos, NFS limité au Security Group applicatif.
 - IAM : rôle d'instance dédié, pas de clés d'accès sur les machines.

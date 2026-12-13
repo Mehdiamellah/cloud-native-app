@@ -62,19 +62,19 @@ variable "single_nat_gateway" {
 }
 
 variable "enable_bastion" {
-  description = "Créer un bastion EC2 dans un sous-réseau public."
+  description = "Bastion SSH optionnel. false par defaut : l'acces d'exploitation passe par SSM Session Manager, sans port 22 ni cle."
   type        = bool
-  default     = true
+  default     = false
 }
 
 variable "enable_eic_endpoint" {
-  description = "Créer un EC2 Instance Connect Endpoint pour SSH sans clé vers les instances privées."
+  description = "EC2 Instance Connect Endpoint : SSH sans cle. Non utilise par defaut (cout ≈ 0,10 $/h par endpoint)."
   type        = bool
   default     = false
 }
 
 variable "admin_cidr" {
-  description = "CIDR autorisé à se connecter en SSH au bastion. Vide = SSH désactivé (utiliser SSM)."
+  description = "CIDR autorise en SSH sur le bastion. Ignore si enable_bastion = false (cas par defaut : SSM)."
   type        = string
   default     = ""
 
@@ -85,7 +85,7 @@ variable "admin_cidr" {
 }
 
 variable "key_name" {
-  description = "Nom d'une paire de clés EC2 existante (optionnel). Vide = accès SSM uniquement."
+  description = "Paire de cles EC2 existante, utilisee seulement par le bastion optionnel. Vide = aucun SSH."
   type        = string
   default     = ""
 }

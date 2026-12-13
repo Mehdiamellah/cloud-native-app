@@ -82,6 +82,22 @@ resource "aws_iam_role_policy" "app" {
   policy = data.aws_iam_policy_document.app_permissions.json
 }
 
+# -----------------------------------------------------------------------------
+# SSM Session Manager : l'acces d'exploitation par defaut.
+#
+# L'agent SSM est installe par le user_data, mais il ne peut pas s'enregistrer
+# sans les droits ssm/ssmmessages/ec2messages. Sans cette attache, la commande
+# « aws ssm start-session » repond « target not connected ».
+#
+# Politique geree AWS : la plus petite qui couvre le canal de controle, le canal
+# de donnees et les commandes. Elle n'apporte aucun droit sur les donnees du
+# compte (pas de S3, pas de secrets).
+# -----------------------------------------------------------------------------
+resource "aws_iam_role_policy_attachment" "app_ssm_core" {
+  role       = aws_iam_role.app.name
+  policy_arn = "arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore"
+}
+
 resource "aws_iam_instance_profile" "app" {
   name = "${local.name_prefix}-app-profile"
   role = aws_iam_role.app.name
